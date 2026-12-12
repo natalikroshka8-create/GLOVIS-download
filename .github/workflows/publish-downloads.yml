@@ -1,0 +1,134 @@
+name: Build & publish GLOVIS downloads
+
+# Builds the GLOVIS SCHOOL app for all platforms using this PUBLIC repo's FREE,
+# unlimited GitHub Actions minutes, then uploads the finished files to this repo's
+# download release (tag school-2026-11-26). The website glovis.pages.dev links to
+# .../releases/latest/download/..., so it updates automatically.
+#
+# The source code is pulled from the PRIVATE repo using the SOURCE_PAT secret and
+# is NEVER published here — only the built apps are. Needs (one-time):
+#   - repo secret SOURCE_PAT: a token that can READ the private source repo
+#   - Settings -> Actions -> General -> Workflow permissions -> Read and write
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/**']
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: natalikroshka8-create/GLOVIS-test-version-for-school
+          token: ${{ secrets.SOURCE_PAT }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter config --enable-windows-desktop
+      - run: flutter pub get
+      - run: flutter build windows --release --obfuscate --split-debug-info=build/symbols
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath GLOVIS-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GLOVIS-windows
+          path: GLOVIS-windows.zip
+
+  macos:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: natalikroshka8-create/GLOVIS-test-version-for-school
+          token: ${{ secrets.SOURCE_PAT }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter config --enable-macos-desktop
+      - run: flutter pub get
+      - run: flutter build macos --release --obfuscate --split-debug-info=build/symbols
+      - run: ditto -c -k --keepParent build/macos/Build/Products/Release/GLOVIS.app GLOVIS-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GLOVIS-macos
+          path: GLOVIS-macos.zip
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: natalikroshka8-create/GLOVIS-test-version-for-school
+          token: ${{ secrets.SOURCE_PAT }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --release --obfuscate --split-debug-info=build/symbols
+      - name: Package (zip the APK, matching the site's GLOVIS-android.zip)
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk GLOVIS.apk
+          zip GLOVIS-android.zip GLOVIS.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GLOVIS-android
+          path: GLOVIS-android.zip
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: natalikroshka8-create/GLOVIS-test-version-for-school
+          token: ${{ secrets.SOURCE_PAT }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - run: flutter config --enable-linux-desktop
+      - run: flutter create --platforms=linux .
+      - run: flutter pub get
+      - run: flutter build linux --release --obfuscate --split-debug-info=build/symbols
+      - name: Package
+        run: cd build/linux/x64/release/bundle && zip -r "$GITHUB_WORKSPACE/GLOVIS-linux.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GLOVIS-linux
+          path: GLOVIS-linux.zip
+
+  publish:
+    needs: [windows, macos, android, linux]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -la dist
+      - name: Upload to the download release (site reads releases/latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          cd dist
+          files=$(ls GLOVIS-windows.zip GLOVIS-macos.zip GLOVIS-android.zip GLOVIS-linux.zip 2>/dev/null)
+          if [ -z "$files" ]; then echo "No built files found"; exit 1; fi
+          echo "Uploading to release school-2026-11-26: $files"
+          gh release upload school-2026-11-26 $files -R "$R" --clobber
