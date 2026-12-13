@@ -24,6 +24,10 @@ jobs:
         with:
           repository: natalikroshka8-create/GLOVIS-test-version-for-school
           token: ${{ secrets.SOURCE_PAT }}
+      # flutter-action's setup script needs `unzip`, which isn't on the Windows
+      # runner by default (caused exit code 127). Install it first.
+      - name: Install unzip
+        run: choco install unzip -y
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
