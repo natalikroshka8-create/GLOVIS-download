@@ -1,12 +1,14 @@
 name: Build & publish GLOVIS downloads
 
-# Builds the GLOVIS SCHOOL app for all platforms using this PUBLIC repo's FREE,
-# unlimited GitHub Actions minutes, then uploads the finished files to this repo's
-# download release (tag school-2026-11-26). The website glovis.pages.dev links to
-# .../releases/latest/download/..., so it updates automatically.
+# Builds the GLOVIS SCHOOL app for all platforms using this PUBLIC repo's FREE
+# GitHub Actions minutes. Each platform uploads its finished file straight to
+# this repo's download release (tag school-2026-11-26). The website
+# glovis.pages.dev links to .../releases/latest/download/..., so it updates
+# automatically. Each platform publishes INDEPENDENTLY, so a slow or unavailable
+# macOS runner never blocks the others.
 #
-# The source code is pulled from the PRIVATE repo using the SOURCE_PAT secret and
-# is NEVER published here — only the built apps are. Needs (one-time):
+# The source code is pulled from the PRIVATE repo via the SOURCE_PAT secret and
+# is NEVER published here — only the built apps are. One-time setup needed:
 #   - repo secret SOURCE_PAT: a token that can READ the private source repo
 #   - Settings -> Actions -> General -> Workflow permissions -> Read and write
 
@@ -15,6 +17,12 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/**']
+
+permissions:
+  contents: write
+
+env:
+  TAG: school-2026-11-26
 
 jobs:
   windows:
@@ -38,30 +46,10 @@ jobs:
       - name: Package
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath GLOVIS-windows.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GLOVIS-windows
-          path: GLOVIS-windows.zip
-
-  macos:
-    runs-on: macos-13
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: natalikroshka8-create/GLOVIS-test-version-for-school
-          token: ${{ secrets.SOURCE_PAT }}
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - run: flutter config --enable-macos-desktop
-      - run: flutter pub get
-      - run: flutter build macos --release --obfuscate --split-debug-info=build/symbols
-      - run: ditto -c -k --keepParent build/macos/Build/Products/Release/GLOVIS.app GLOVIS-macos.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GLOVIS-macos
-          path: GLOVIS-macos.zip
+      - name: Publish to download release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload ${{ env.TAG }} GLOVIS-windows.zip -R ${{ github.repository }} --clobber
 
   android:
     runs-on: ubuntu-latest
@@ -84,10 +72,10 @@ jobs:
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk GLOVIS.apk
           zip GLOVIS-android.zip GLOVIS.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GLOVIS-android
-          path: GLOVIS-android.zip
+      - name: Publish to download release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload ${{ env.TAG }} GLOVIS-android.zip -R ${{ github.repository }} --clobber
 
   linux:
     runs-on: ubuntu-latest
@@ -109,30 +97,29 @@ jobs:
       - run: flutter build linux --release --obfuscate --split-debug-info=build/symbols
       - name: Package
         run: cd build/linux/x64/release/bundle && zip -r "$GITHUB_WORKSPACE/GLOVIS-linux.zip" .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GLOVIS-linux
-          path: GLOVIS-linux.zip
-
-  publish:
-    needs: [windows, macos, android, linux]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - run: ls -la dist
-      - name: Upload to the download release (site reads releases/latest)
+      - name: Publish to download release
         env:
           GH_TOKEN: ${{ github.token }}
-          R: ${{ github.repository }}
-        run: |
-          cd dist
-          files=$(ls GLOVIS-windows.zip GLOVIS-macos.zip GLOVIS-android.zip GLOVIS-linux.zip 2>/dev/null)
-          if [ -z "$files" ]; then echo "No built files found"; exit 1; fi
-          echo "Uploading to release school-2026-11-26: $files"
-          gh release upload school-2026-11-26 $files -R "$R" --clobber
+        run: gh release upload ${{ env.TAG }} GLOVIS-linux.zip -R ${{ github.repository }} --clobber
+
+  # macOS runners are often capacity-starved; this job may queue a long time, but
+  # it no longer blocks the others — it uploads on its own whenever it runs.
+  macos:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: natalikroshka8-create/GLOVIS-test-version-for-school
+          token: ${{ secrets.SOURCE_PAT }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter config --enable-macos-desktop
+      - run: flutter pub get
+      - run: flutter build macos --release --obfuscate --split-debug-info=build/symbols
+      - run: ditto -c -k --keepParent build/macos/Build/Products/Release/GLOVIS.app GLOVIS-macos.zip
+      - name: Publish to download release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload ${{ env.TAG }} GLOVIS-macos.zip -R ${{ github.repository }} --clobber
