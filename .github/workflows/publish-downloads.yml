@@ -43,6 +43,16 @@ jobs:
       - run: flutter config --enable-windows-desktop
       - run: flutter pub get
       - run: flutter build windows --release --obfuscate --split-debug-info=build/symbols
+      # Bundle the Visual C++ runtime DLLs next to the app so it launches on any
+      # Windows PC, even without the Microsoft VC++ Redistributable installed.
+      - name: Bundle Visual C++ runtime
+        shell: pwsh
+        run: |
+          $rel = "build/windows/x64/runner/Release"
+          foreach ($dll in "msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll") {
+            Copy-Item "$env:SystemRoot\System32\$dll" $rel -Force
+          }
+          Get-ChildItem $rel
       - name: Package
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath GLOVIS-windows.zip
